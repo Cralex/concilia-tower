@@ -19,7 +19,7 @@ running natively on Linux, using the original game's own bitmaps and sounds.
 
 ## Play it in your browser
 
-**→ [kvetch.io/conciliatower](https://kvetch.io/conciliatower/)** (mirror: [jonahss.github.io/concilia-tower](https://jonahss.github.io/concilia-tower/))
+**→ [kvetch.io/conciliatower](https://kvetch.io/conciliatower/)** (mirror: [kvetch-io.github.io/concilia-tower](https://kvetch-io.github.io/concilia-tower/))
 
 The story of how it was built: [A complete and faithful SimTower remake, playable in the browser](https://www.wyldcard.io/blog/simtower-remake-playable-in-browser/).
 

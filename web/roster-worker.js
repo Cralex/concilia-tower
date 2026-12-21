@@ -10,7 +10,8 @@
  */
 
 const ALLOWED_ORIGINS = [
-  'https://jonahss.github.io',
+  'https://kvetch-io.github.io',
+  'https://jonahss.github.io',   // the mirror's address until the repo moved to the kvetch-io org (2026-12-21)
   'https://kvetch.io',
   'https://www.kvetch.io',
 ];
