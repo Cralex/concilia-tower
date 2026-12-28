@@ -28,12 +28,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: emscripten-core/setup-emsdk@v14
+      - uses: actions/checkout@v7.0.1
+      - uses: emscripten-core/setup-emsdk@v16
         with:
-          version: 6.0.6   # match the Pi's emsdk — same wasm we've been testing
+          version: 7.0.5   # the version tests/web/test_dialogs.js last passed on (Pi: ~/emsdk-705)
       - run: make web
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5.0.1
         with:
           path: web/dist
 
@@ -45,4 +45,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5.0.1
