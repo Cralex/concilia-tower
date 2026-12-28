@@ -159,51 +159,68 @@ class DialogDirector {
   constructor(cdp) {
     this.cdp = cdp;
     this.transcript = [];
-    this.waiting = null;      // {resolve}
-    this.arrived = [];        // buffered events
+    this.native = [];         // browser dialogs: the page must open none
     cdp.on('Page.javascriptDialogOpening', (p, sessionId) => {
-      const ev = { type: p.type, message: p.message, default: p.defaultPrompt, sessionId };
-      if (this.waiting) { const w = this.waiting; this.waiting = null; w.resolve(ev); }
-      else this.arrived.push(ev);
+      this.native.push(`${p.type}: "${p.message}"`);
+      cdp.send('Page.handleJavaScriptDialog', { accept: false }, sessionId);
     });
   }
-  _next(ms) {
-    if (this.arrived.length) return Promise.resolve(this.arrived.shift());
-    return new Promise((resolve, reject) => {
-      /* The timer may only cancel ITS OWN waiter — a stale timer from a
-       * completed expect must not clobber the next step's waiter. */
-      const w = { resolve };
-      this.waiting = w;
-      setTimeout(() => {
-        if (this.waiting === w) {
-          this.waiting = null;
-          reject(new Error('no dialog arrived in ' + ms + 'ms'));
-        }
-      }, ms);
-    });
+  /* The page's own dialog (ctModal in web/shell.html), or null. */
+  _state() {
+    return this.cdp.eval(`(function(){
+      var g=function(i){ return document.getElementById(i); };
+      if (g('modal').style.display!=='flex') return null;
+      var input=g('minput').style.display!=='none';
+      return { type: input ? 'prompt' :
+                 g('mcancel').style.display==='none' ? 'alert' : 'confirm',
+               message: g('mbody').textContent, default: g('minput').value,
+               error: g('merror').textContent, okDisabled: g('mok').disabled }; })()`);
   }
-  /* Expect a dialog of `type` whose message contains `contains`;
-   * answer it. Returns the dialog event. */
-  async expect(type, contains, { accept = true, text } = {}) {
-    const ev = await this._next(10000);
-    const entry = { ...ev, answered: { accept, text }, expected: `${type} ~ "${contains}"` };
-    this.transcript.push(entry);
-    if (ev.type !== type || !ev.message.includes(contains)) {
-      await this.cdp.send('Page.handleJavaScriptDialog',
-        { accept: false }, ev.sessionId);
-      throw new Error(`dialog mismatch: wanted ${type} ~ "${contains}", ` +
-                      `got ${ev.type}: "${ev.message}"`);
+  async _wait(type, contains) {
+    let ev = null;
+    for (const end = Date.now() + 10000; Date.now() < end;) {
+      ev = await this._state();
+      if (ev && ev.type === type && ev.message.includes(contains)) return ev;
+      await new Promise((r) => setTimeout(r, 50));
     }
-    const params = { accept };
-    if (text !== undefined) params.promptText = text;
-    await this.cdp.send('Page.handleJavaScriptDialog', params, ev.sessionId);
+    throw new Error(`wanted ${type} ~ "${contains}", got ` +
+                    (ev ? `${ev.type}: "${ev.message}"` : 'no dialog in 10 s'));
+  }
+  _type(text) {
+    return this.cdp.eval(`(function(){ var i=document.getElementById('minput');
+      i.value=${JSON.stringify(text)}; i.dispatchEvent(new Event('input')); })()`);
+  }
+  _click(id) { return this.cdp.eval(`document.getElementById('${id}').click()`); }
+  /* Expect a dialog of `type` whose body contains `contains`; answer it.
+   * Returns the dialog as it opened. */
+  async expect(type, contains, { accept = true, text } = {}) {
+    const ev = await this._wait(type, contains);
+    this.transcript.push({ ...ev, answered: { accept, text } });
+    if (text !== undefined) await this._type(text);
+    if (accept && (await this._state()).okDisabled)
+      throw new Error(`"${text}" refused: ` + (await this._state()).error);
+    await this._click(accept ? 'mok' : 'mcancel');
     return ev;
   }
-  assertQuiet() {
-    if (this.arrived.length) {
-      throw new Error('unexpected dialogs: ' +
-        this.arrived.map((d) => `${d.type}: "${d.message}"`).join('; '));
-    }
+  /* Type a name the dialog has to refuse: OK is off and the reason shows.
+   * OK is pressed all the same, the dialog must stay; then cancel. */
+  async expectRefused(contains, text, reason) {
+    const ev = await this._wait('prompt', contains);
+    this.transcript.push({ ...ev, answered: { accept: false, text } });
+    await this._type(text);
+    await this._click('mok');
+    await this.cdp.eval(`document.getElementById('modalform')
+      .dispatchEvent(new Event('submit', { cancelable: true }))`);
+    const st = await this._state();
+    const refused = !!st && st.okDisabled && st.error.includes(reason);
+    if (st) await this._click('mcancel');
+    return refused;
+  }
+  async assertQuiet() {
+    const st = await this._state();
+    if (st) throw new Error(`dialog left open: ${st.type}: "${st.message}"`);
+    if (this.native.length)
+      throw new Error('browser dialogs opened: ' + this.native.join('; '));
   }
 }
 

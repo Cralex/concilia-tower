@@ -1,10 +1,9 @@
 /* E2E for the web save-manager dialog flows (web-plan C2-C4 + C6).
  *
  * Drives a real chromium (headless=new) over the CDP pipe: the file
- * chooser is bypassed with DOM.setFileInputFiles and every
- * prompt/confirm/alert is answered through Page.handleJavaScriptDialog,
- * so the OS-modal flows that xdotool can't reach headlessly get real
- * coverage. No dependencies beyond node + chromium.
+ * chooser is bypassed with DOM.setFileInputFiles and the page's own
+ * dialogs (ctModal) are read, filled in and answered like a user would;
+ * a dialog of the browser itself fails the run. No dependencies beyond node + chromium.
  *
  * Prereqs: `make web` (fresh web/dist) and a SIMTOWER.EXE (auto-found
  * via the same paths as scripts/screenshot.sh, or $SIMTOWER_EXE).
@@ -164,11 +163,10 @@ function clickOp(slotName, title) {
     ok(rows.length === 1, 'still one slot after cancel');
   });
 
-  await step('New tower: invalid name → explanatory alert', async () => {
+  await step('New tower: invalid name → refused with the reason', async () => {
     cdp.evalDetached(`document.getElementById('newslotbtn').click()`);
-    await dialogs.expect('prompt', 'Name your new tower',
-                         { accept: true, text: 'bad/name!' });
-    await dialogs.expect('alert', 'Tower names:');
+    ok(await dialogs.expectRefused('Name your new tower', 'bad/name!',
+       'up to 24 characters'), 'bad/name! refused, dialog stays open');
     const rows = await cdp.eval(ROWS);
     ok(rows.length === 1, 'invalid name created nothing');
   });
@@ -197,18 +195,17 @@ function clickOp(slotName, title) {
     await cdp.waitFor(rowShown('Main Tower'), 8000);
   });
 
-  await step('Rename collision → "already exists" alert', async () => {
+  await step('Rename collision → refused, "already exists"', async () => {
     cdp.evalDetached(clickOp('Main Tower', 'Rename'));
-    await dialogs.expect('prompt', 'New name for "Main Tower"',
-                         { accept: true, text: 'Probe Tower' });
-    await dialogs.expect('alert', 'already exists');
+    ok(await dialogs.expectRefused('New name for "Main Tower"', 'Probe Tower',
+       'already exists'), 'taken name refused, dialog stays open');
     const slots = await cdp.eval(SLOTS);
     ok(slots.includes('Main Tower'), 'collision left original untouched');
   });
 
   await step('Duplicate: "Main Tower" → copy with equal vitals', async () => {
     cdp.evalDetached(clickOp('Main Tower', 'Duplicate'));
-    const ev = await dialogs.expect('prompt', 'Name for the copy',
+    const ev = await dialogs.expect('prompt', 'Name for the copy of "Main Tower"',
                                     { accept: true, text: 'Main Tower copy' });
     ok(ev.default === 'Main Tower copy', 'copy prompt suggests "<name> copy"');
     await cdp.waitFor(`(${SLOTS}).indexOf('Main Tower copy')>=0`, 8000);
@@ -242,14 +239,14 @@ function clickOp(slotName, title) {
 
   await step('Import junk file → rejected with format alert', async () => {
     await importFile(JUNK);
-    await dialogs.expect('alert', 'not a ConciliaTower .sav');
+    await dialogs.expect('alert', 'not a ConciliaTower .sav backup');
     const slots = await cdp.eval(SLOTS);
     ok(!slots.some(s => /junk/i.test(s)), 'nothing imported from junk');
   });
 
   await step('Import .sav backup → "Restored Tower" with vitals', async () => {
     await importFile(SAV_FIXTURE);
-    const ev = await dialogs.expect('prompt', 'Restore backup as a tower named',
+    const ev = await dialogs.expect('prompt', 'Restore "fixture.sav" as a tower named',
                                     { accept: true, text: 'Restored Tower' });
     ok(ev.default === 'fixture', 'name defaults from the filename');
     await cdp.waitFor(`(${SLOTS}).indexOf('Restored Tower')>=0`, 8000);
@@ -265,14 +262,14 @@ function clickOp(slotName, title) {
 
   await step('Re-import same name: overwrite confirm, cancel then accept', async () => {
     await importFile(SAV_FIXTURE);
-    await dialogs.expect('prompt', 'Restore backup as a tower named',
+    await dialogs.expect('prompt', 'Restore "fixture.sav" as a tower named',
                          { accept: true, text: 'Restored Tower' });
     await dialogs.expect('confirm', 'Overwrite the existing tower "Restored Tower"',
                          { accept: false });
     let slots = await cdp.eval(SLOTS);
     ok(slots.filter(s => s === 'Restored Tower').length === 1, 'cancel: still one');
     await importFile(SAV_FIXTURE);
-    await dialogs.expect('prompt', 'Restore backup as a tower named',
+    await dialogs.expect('prompt', 'Restore "fixture.sav" as a tower named',
                          { accept: true, text: 'Restored Tower' });
     await dialogs.expect('confirm', 'Overwrite the existing tower',
                          { accept: true });
@@ -314,7 +311,7 @@ function clickOp(slotName, title) {
     await cdp.screenshot(path.join(OUT, 'shot_E_final.png'));
   });
 
-  dialogs.assertQuiet();
+  await dialogs.assertQuiet();
   console.log('\nDialog transcript:');
   for (const d of dialogs.transcript)
     console.log(`  [${d.type}] "${d.message}" -> ` +
