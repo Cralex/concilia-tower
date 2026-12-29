@@ -2291,8 +2291,27 @@ static int spawn_person(PeopleSim *ps, Tower *tower, Tenant *t,
 /* First DIRTY hotel room on a grid floor, or NULL. Infested rooms are
  * never on the maids' list (MainteT's picker matches the dirty band
  * {0x28,0x30} exactly — 1150:00b4/00c9). */
+/* DOS port: maid dispatch asks this for every floor, thousands of times in
+ * one update. During people_update() rooms only ever go dirty -> clean, so
+ * floors with no dirty room on entry can be answered without a scan. */
+static uint8_t dirty_floor[TOWER_FLOOR_COUNT];
+static int     dirty_floor_valid;
+static void dirty_floor_scan(const Tower *tower)
+{
+    memset(dirty_floor, 0, sizeof dirty_floor);
+    for (int i = 0; i < tower->tenant_count; i++) {
+        const Tenant *t = &tower->tenants[i];
+        if (t->condition != ROOM_DIRTY || !item_is_hotel_room(t->type)) continue;
+        int f = floor_to_index(t->floor);
+        if (f >= 0 && f < TOWER_FLOOR_COUNT) dirty_floor[f] = 1;
+    }
+    dirty_floor_valid = 1;
+}
+
 static Tenant *floor_first_dirty_room(Tower *tower, int fidx)
 {
+    if (dirty_floor_valid && fidx >= 0 && fidx < TOWER_FLOOR_COUNT &&
+        !dirty_floor[fidx]) return NULL;
     for (int i = 0; i < tower->tenant_count; i++) {
         Tenant *t = &tower->tenants[i];
         if (item_is_hotel_room(t->type) && t->condition == ROOM_DIRTY &&
@@ -2928,9 +2947,21 @@ void people_venue_dismiss(PeopleSim *ps, Tower *tower, uint16_t tenant_id)
 
 /* ---------- main tick ---------- */
 
+static void people_update_body(PeopleSim *ps, Tower *tower, int frame, int tod,
+                               int hour, const uint8_t *reach_public,
+                               const uint8_t *reach_service, int emergency);
 void people_update(PeopleSim *ps, Tower *tower, int frame, int tod, int hour,
                    const uint8_t *reach_public, const uint8_t *reach_service,
                    int emergency)
+{
+    dirty_floor_scan(tower);
+    people_update_body(ps, tower, frame, tod, hour, reach_public,
+                       reach_service, emergency);
+    dirty_floor_valid = 0;
+}
+static void people_update_body(PeopleSim *ps, Tower *tower, int frame, int tod,
+                               int hour, const uint8_t *reach_public,
+                               const uint8_t *reach_service, int emergency)
 {
     (void)reach_service;
     g_hour = hour;             /* maid gates (arrival + repick) read these */

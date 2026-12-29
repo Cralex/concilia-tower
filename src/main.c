@@ -29,6 +29,17 @@
 /* ---------- Window / display ---------- */
 #define WINDOW_W    960
 #define WINDOW_H    720
+#ifdef __DJGPP__            /* 8.3 names, no /tmp */
+#define SHOT_PATH   "SHOT.BMP"
+#define SAVE_NAME   "TOWER.SAV"
+#define EXPORT_TDT  "EXPORT.TDT"
+#define EXPORT_SAV  "EXPORT.SAV"
+#else
+#define SHOT_PATH   "/tmp/simtower_screenshot.bmp"
+#define SAVE_NAME   "concilliatower.sav"
+#define EXPORT_TDT  "ct_export.tdt"
+#define EXPORT_SAV  "ct_export.sav"
+#endif
 #define HUD_HEIGHT  0     /* No separate HUD — info window handles it */
 #define MENU_BAR_H  18    /* Win3.1 menu bar across the top */
 #define MENU_ITEM_PAD 12  /* Horizontal padding for menu items (kept for dropdown code) */
@@ -1580,6 +1591,9 @@ static void render_tower(void)
             int tx, ty;
             grid_to_screen(floor, tenant->x, &tx, &ty);
             int tw = tenant->width * CELL_W;
+#ifdef __DJGPP__
+            if (tx + tw < -64 || tx > game.screen_w + 64) continue;  /* off-screen */
+#endif
             
             int tenant_y = ty + CEIL_H;
             
@@ -4456,7 +4470,7 @@ static const char *save_path(void)
 {
     if (save_path_override && *save_path_override) return save_path_override;
     const char *env = getenv("CT_SAVE");
-    return env && *env ? env : "concilliatower.sav";
+    return env && *env ? env : SAVE_NAME;
 }
 
 /* Web build: flush MEMFS writes down to IndexedDB after a save lands —
@@ -4679,7 +4693,32 @@ static void render_info_window(void)
 /* Shows the entire tower in a tiny overview with colored dots for tenants.
  * Positioned at TOP LEFT (like original map.rml: left:0, top:0). */
 
+#ifdef __DJGPP__
+/* The map redraws every tenant twice; do that every 8th frame and blit the
+ * result in between. */
+static void render_minimap_now(void);
 static void render_minimap(void)
+{
+    static SDL_Texture *tex; static int age, mode = -1;
+    if (!tex) tex = SDL_CreateTexture(game.renderer, SDL_PIXELFORMAT_ARGB8888,
+                                      SDL_TEXTUREACCESS_TARGET, MAP_WIN_W, MAP_WIN_H);
+    if (!tex) { render_minimap_now(); return; }
+    if (mode != game.map_mode || age-- <= 0) {
+        int x = game.map_x, y = game.map_y;
+        game.map_x = game.map_y = 0;
+        SDL_SetRenderTarget(game.renderer, tex);
+        render_minimap_now();
+        SDL_SetRenderTarget(game.renderer, NULL);
+        game.map_x = x; game.map_y = y;
+        mode = game.map_mode; age = 7;
+    }
+    SDL_Rect d = { game.map_x, game.map_y, MAP_WIN_W, MAP_WIN_H };
+    SDL_RenderCopy(game.renderer, tex, NULL, &d);
+}
+static void render_minimap_now(void)
+#else
+static void render_minimap(void)
+#endif
 {
     int wx = game.map_x;
     int wy = game.map_y;
@@ -8830,9 +8869,9 @@ static void do_load_game(void)
 static void do_export_tdt(void)
 {
     char terr[128];
-    if (twr_export("ct_export.tdt", &game.tower, &game.sim,
+    if (twr_export(EXPORT_TDT, &game.tower, &game.sim,
                    terr, sizeof terr) == 0) {
-        add_event_message("Exported ct_export.tdt (original format).");
+        add_event_message("Exported " EXPORT_TDT " (original format).");
 #ifdef __EMSCRIPTEN__
         /* Hand the file to the browser as a download — MEMFS is not a
          * place a player can reach. The shell defines ctDownloadFile. */
@@ -8862,8 +8901,8 @@ static void do_export_tdt(void)
  * download. Jonah 2026-08-17: both formats belong in the menu. */
 static void do_export_sav(void)
 {
-    if (game_save(&game.sim, &game.tower, "ct_export.sav") == 0) {
-        add_event_message("Exported ct_export.sav (web-save format).");
+    if (game_save(&game.sim, &game.tower, EXPORT_SAV) == 0) {
+        add_event_message("Exported " EXPORT_SAV " (web-save format).");
 #ifdef __EMSCRIPTEN__
         EM_ASM({ if (window.ctDownloadFile)
                      ctDownloadFile(UTF8ToString($0)); }, "ct_export.sav");
@@ -8914,7 +8953,7 @@ static void execute_menu_item(const MenuItem *item)
             0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
         SDL_RenderReadPixels(game.renderer, NULL, SDL_PIXELFORMAT_ARGB8888,
                              sshot->pixels, sshot->pitch);
-        SDL_SaveBMP(sshot, "/tmp/simtower_screenshot.bmp");
+        SDL_SaveBMP(sshot, SHOT_PATH);
         SDL_FreeSurface(sshot);
         printf("Screenshot saved\n");
         break;
@@ -9114,6 +9153,17 @@ static void handle_event(SDL_Event *ev)
                 game.quit_confirm = 0;
                 game.sim.speed = game.quit_saved_speed;
             }
+#ifdef __DJGPP__            /* usable without a mouse */
+            else {
+                int k = ev->key.keysym.sym;
+                int b = (k == SDLK_RETURN || k == SDLK_KP_ENTER) ? 0
+                      : (k == SDLK_n) ? 1 : -1;
+                if (b >= 0) {
+                    SDL_Rect qr = quitc_btn(b);
+                    quit_confirm_click(qr.x + qr.w / 2, qr.y + qr.h / 2);
+                }
+            }
+#endif
             break;
         default: break;
         }
@@ -9331,9 +9381,9 @@ static void handle_event(SDL_Event *ev)
                 0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
             SDL_RenderReadPixels(game.renderer, NULL, SDL_PIXELFORMAT_ARGB8888,
                                  sshot->pixels, sshot->pitch);
-            SDL_SaveBMP(sshot, "/tmp/simtower_screenshot.bmp");
+            SDL_SaveBMP(sshot, SHOT_PATH);
             SDL_FreeSurface(sshot);
-            printf("Screenshot saved to /tmp/simtower_screenshot.bmp\n");
+            printf("Screenshot saved to " SHOT_PATH "\n");
             break;
         }
         
@@ -9981,7 +10031,13 @@ int main(int argc, char *argv[])
 {
     const char *exe_path = NULL;
     int auto_screenshot = 0;
-    const char *screenshot_path = "/tmp/simtower_screenshot.bmp";
+    const char *screenshot_path = SHOT_PATH;
+#ifdef __DJGPP__
+    /* The sim narrates to stdout, which would scribble over the graphics
+     * screen: send it to CT_LOG if set, else nowhere. stderr stays visible. */
+    if (!(argc == 4 && strcmp(argv[1], "--expand") == 0))
+        freopen(getenv("CT_LOG") ? getenv("CT_LOG") : "NUL", "w", stdout);
+#endif
     
     /* Find SIMTOWER.EXE */
     const char *search_paths[] = {
@@ -10094,6 +10150,9 @@ int main(int argc, char *argv[])
     game.window = SDL_CreateWindow("ConciliaTower",
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         WINDOW_W, WINDOW_H, wflags);
+#ifdef __DJGPP__
+    SDL_GetWindowSize(game.window, &game.screen_w, &game.screen_h);
+#endif
     
     /* Software renderer for VNC visibility */
 #ifdef __EMSCRIPTEN__
@@ -11607,6 +11666,9 @@ int main(int argc, char *argv[])
             }
         }
         clamp_camera();
+#ifdef __DJGPP__
+        if (!DOS_FrameBehind())     /* slow machine: drop frames, not time */
+#endif
         render();
         frame++;
 

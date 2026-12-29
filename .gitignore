@@ -19,3 +19,7 @@ tests/web/out-probe/
 *.RAR
 *.EX_
 *.exe
+
+# DOS build
+dos/build/
+dos/toolchain/

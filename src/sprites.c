@@ -174,6 +174,14 @@ int sprites_init(SpriteAtlas *atlas, NEResourceTable *exe, SDL_Renderer *rendere
 
 Sprite *sprites_find(SpriteAtlas *atlas, uint16_t id)
 {
+#ifdef __DJGPP__        /* called thousands of times a frame: remember the slot */
+    static uint16_t slot[65536];
+    unsigned k = slot[id];
+    if (k && k <= (unsigned)atlas->count && atlas->sprites[k - 1].id == id)
+        return &atlas->sprites[k - 1];
+    for (int i = 0; i < atlas->count; i++)
+        if (atlas->sprites[i].id == id) { slot[id] = (uint16_t)(i + 1); break; }
+#endif
     for (int i = 0; i < atlas->count; i++) {
         if (atlas->sprites[i].id == id)
             return &atlas->sprites[i];

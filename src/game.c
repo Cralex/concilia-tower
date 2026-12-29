@@ -4202,6 +4202,16 @@ int game_save(const GameSim *sim, const Tower *tower, const char *path)
     snprintf(gen1, sizeof gen1, "%s.1", path);
     snprintf(gen2, sizeof gen2, "%s.2", path);
     snprintf(gen3, sizeof gen3, "%s.3", path);
+#ifdef __DJGPP__   /* 8.3: TOWER.SAV -> TOWER.TMP, TOWER.SV1..SV3 */
+    {
+        size_t n = strlen(path);
+        if (n > 4 && n < sizeof tmp && path[n - 4] == '.') {
+            strcpy(tmp + n - 3, "TMP");  strcpy(gen1 + n - 3, "SV1");
+            strcpy(gen2 + n - 3, "SV2"); strcpy(gen3 + n - 3, "SV3");
+            remove(tmp);
+        }
+    }
+#endif
     FILE *f = fopen(tmp, "wb");
     if (!f) return -1;
     uint32_t hdr[5] = { SAVE_MAGIC, SAVE_VERSION,
@@ -4235,7 +4245,7 @@ int game_save(const GameSim *sim, const Tower *tower, const char *path)
  * layout only — the wasm32 build has different alignment, so binary
  * .sav files are architecture-specific and pre-v16 native saves can
  * never appear in a browser FS anyway. .TDT is the portable format. */
-#ifndef __EMSCRIPTEN__
+#if !defined(__EMSCRIPTEN__) && !defined(__DJGPP__)
 _Static_assert(sizeof(Tenant) == 108, "v15 repack: Tenant layout moved");
 _Static_assert(offsetof(Tenant, zone) == 36, "v15 repack: cut point moved");
 _Static_assert(offsetof(GameSim, santa) == 384, "v15 repack: zones cut moved");

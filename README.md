@@ -81,6 +81,11 @@ sudo apt install build-essential libsdl2-dev libsdl2-ttf-dev
 make            # produces ./simtower
 ```
 
+### DOS
+
+There is also a 32-bit DOS build that runs without Windows, in DOS or DOSBox-X.
+See [dos/README.md](dos/README.md).
+
 ## Providing the original EXE
 
 The game reads its art and sound directly from an original `SIMTOWER.EXE` every
