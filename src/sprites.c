@@ -54,26 +54,26 @@ SDL_Surface *dib_to_surface(NEResource *res, SpriteAtlas *atlas)
         0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
     if (!surf) return NULL;
     
+    /* Each palette index's pixel value, worked out once */
+    uint32_t lut[256];
+    for (int i = 0; i < 256; i++) {
+        uint8_t *ct = color_table + i * 4;
+        if (has_local_palette)
+            lut[i] = 0xFF000000u | (ct[2] << 16) | (ct[1] << 8) | ct[0];
+        else if (atlas->palette_loaded)
+            lut[i] = 0xFF000000u | (atlas->palette[i][0] << 16) |
+                     (atlas->palette[i][1] << 8) | atlas->palette[i][2];
+        else
+            lut[i] = 0xFF000000u | (i << 16) | (i << 8) | i;
+    }
+
     SDL_LockSurface(surf);
     for (int y = 0; y < abs_height; y++) {
         int src_y = top_down ? y : (abs_height - 1 - y);
         uint8_t *src_row = pixels + src_y * row_bytes;
         uint32_t *dst_row = (uint32_t *)((uint8_t *)surf->pixels + y * surf->pitch);
         
-        for (int x = 0; x < width; x++) {
-            uint8_t idx = src_row[x];
-            if (has_local_palette) {
-                uint8_t *ct = color_table + idx * 4;
-                dst_row[x] = (0xFF << 24) | (ct[2] << 16) | (ct[1] << 8) | ct[0];
-            } else if (atlas->palette_loaded) {
-                dst_row[x] = (0xFF << 24) | 
-                    (atlas->palette[idx][0] << 16) | 
-                    (atlas->palette[idx][1] << 8) | 
-                    atlas->palette[idx][2];
-            } else {
-                dst_row[x] = (0xFF << 24) | (idx << 16) | (idx << 8) | idx;
-            }
-        }
+        for (int x = 0; x < width; x++) dst_row[x] = lut[src_row[x]];
     }
     SDL_UnlockSurface(surf);
     return surf;

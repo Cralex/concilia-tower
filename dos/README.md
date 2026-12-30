@@ -39,6 +39,15 @@ TOWER --expand SIMTOWER.EX_ SIMTOWER.EXE
 | `TOWER MYTOWER.TDT` | Open an original SimTower save |
 | `set CT_LOG=LOG.TXT` | Write the game log, with frame rates on exit |
 
+### webЯcade and DOSBox Pure
+
+To play in a browser with [webЯcade](https://www.webrcade.com), or in RetroArch
+with DOSBox Pure, zip these four files with no enclosing folder: `TOWER.EXE`,
+your `SIMTOWER.EXE`, and `DOS.YML` and `PLAY.BAT` from `webrcade/`. `DOS.YML`
+raises the emulated memory from 16 MB to 64 MB, which the game needs, and starts
+it without the menu. After saving with F5, open webЯcade's pause screen before
+closing the page: that is when it stores the save.
+
 Differences from the desktop version:
 
 - F5 saves to `TOWER.SAV`; the previous three saves are `TOWER.SV1` to `.SV3`.
@@ -74,7 +83,9 @@ To regenerate the fonts (needs `freetype-py`):
 python3 tools/mkfont.py ../web/fonts > platform/font_data.h
 ```
 
-Changes in `src/` only affect the DOS build, except one in `people.c`: maid
+Changes in `src/` only affect the DOS build, with two exceptions. `sprites.c`
+looks up palette colours from a table when decoding bitmaps, with identical
+results. In `people.c`, maid
 dispatch now skips floors with no dirty rooms. Simulation state was identical
 with and without it on all three towers in `tests/fixtures`, over 8,000 ticks each.
 

@@ -40,7 +40,7 @@ int  SDL_OpenURL(const char *u) { (void)u; return -1; }
 
 /* ================= VESA ================= */
 static struct {
-    int mode, w, h, bpp, pitch, sel, active; unsigned long phys, lin;
+    int mode, w, h, bpp, pitch, sel, active, shown; unsigned long phys, lin;
     int rs, gs, bs, rl, gl, bl;                 /* field position / loss */
 } vid;
 
@@ -61,6 +61,7 @@ static void text_mode(void)
 {
     if (!vid.active) return;
     vid.active = 0;
+    if (!vid.shown) return;                     /* never left text mode */
     __dpmi_regs r; memset(&r, 0, sizeof r); r.x.ax = 3; __dpmi_int(0x10, &r);
 }
 
@@ -147,12 +148,19 @@ SDL_Window *SDL_CreateWindow(const char *t, int x, int y, int w, int h, Uint32 f
         __dpmi_set_segment_base_address(vid.sel, vid.lin);
         __dpmi_set_segment_limit(vid.sel, (((unsigned long)vid.pitch * h + 4095) & ~4095ul) - 1);
         vid.active = 1;
-        if (vesa(0x4F02, vid.mode | 0x4000, 0)) { text_mode(); fprintf(stderr, "Cannot set video mode\n"); exit(1); }
-        mouse_init();
-        printf("video: mode %x %dx%dx%d pitch %d; mouse %d wheel %d\n", vid.mode, w, h, vid.bpp, vid.pitch, has_mouse, has_wheel);
+        /* Loading takes a while on a slow machine: stay in text mode with a
+         * message until the first frame is ready (see show_screen). */
+        fprintf(stderr, "Loading SimTower, please wait...\n");
     }
     win.w = w; win.h = h;
     return &win;
+}
+static void show_screen(void)
+{
+    vid.shown = 1;
+    if (vesa(0x4F02, vid.mode | 0x4000, 0)) { text_mode(); fprintf(stderr, "Cannot set video mode\n"); exit(1); }
+    mouse_init();
+    printf("video: mode %x %dx%dx%d pitch %d; mouse %d wheel %d\n", vid.mode, vid.w, vid.h, vid.bpp, vid.pitch, has_mouse, has_wheel);
 }
 void SDL_GetWindowSize(SDL_Window *w, int *a, int *b) { *a = w->w; *b = w->h; }
 void SDL_SetWindowTitle(SDL_Window *w, const char *t) { (void)w; (void)t; }
@@ -206,6 +214,8 @@ int SDL_FillRect(SDL_Surface *s, const SDL_Rect *r, Uint32 c)
     return 0;
 }
 
+static inline void copy32(Uint32 *d, const Uint32 *s, int n)
+{ asm volatile("cld; rep movsl" : "+D"(d), "+S"(s), "+c"(n) : : "memory", "cc"); }
 /* c over d; alpha 0..255 */
 static inline Uint32 over(Uint32 d, Uint32 c, Uint32 a)
 {
@@ -220,6 +230,19 @@ int SDL_BlitSurface(SDL_Surface *s, const SDL_Rect *sr, SDL_Surface *d, SDL_Rect
 {
     int sx = sr ? sr->x : 0, sy = sr ? sr->y : 0, w = sr ? sr->w : s->w, h = sr ? sr->h : s->h;
     int dx = dr ? dr->x : 0, dy = dr ? dr->y : 0;
+    if (s->format == &f_argb && !s->has_key && sx >= 0 && sy >= 0 && dx >= 0 && dy >= 0 &&
+        sx + w <= s->w && sy + h <= s->h && dx + w <= d->w && dy + h <= d->h) {   /* sprite sheets */
+        for (int y = 0; y < h; y++) {
+            const Uint32 *a = (Uint32 *)s->pixels + (sy + y) * s->w + sx;
+            Uint32 *q = (Uint32 *)d->pixels + (dy + y) * d->w + dx;
+            for (int x = 0; x < w; x++) {
+                Uint32 c = a[x];
+                if (c >= 0xFF000000u) q[x] = c;
+                else if (c >> 24) q[x] = over(q[x], c, c >> 24);
+            }
+        }
+        return 0;
+    }
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         int ax = sx + x, ay = sy + y, bx = dx + x, by = dy + y;
         if (ax < 0 || ay < 0 || ax >= s->w || ay >= s->h || bx < 0 || by < 0 || bx >= d->w || by >= d->h) continue;
@@ -273,6 +296,22 @@ SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s)
     if (!s) return NULL;
     SDL_Texture *t = SDL_CreateTexture(r, 0, 0, s->w, s->h); if (!t) return NULL;
     t->mode = SDL_BLENDMODE_BLEND; t->opaque = 1;
+    if (s->format == &f_argb) {
+        const Uint32 *a = s->pixels; Uint32 *b = t->px, all = 0xFFFFFFFFu, key = s->key & 0xFFFFFF;
+        int n = s->w * s->h;
+        if (s->has_key)
+            for (int i = 0; i < n; i++) {
+                Uint32 c = a[i];
+                if ((c & 0xFFFFFF) == key) c = key;
+                b[i] = c; all &= c;
+            }
+        else {
+            copy32(b, a, n);
+            for (int i = 0; i < n; i++) all &= a[i];
+        }
+        t->opaque = all >> 24 == 255;
+        return t;
+    }
     for (int i = 0; i < s->w * s->h; i++)
         if (((t->px[i] = s_argb(s, ((Uint32 *)s->pixels)[i])) >> 24) != 255) t->opaque = 0;
     return t;
@@ -301,8 +340,6 @@ int SDL_SetRenderDrawBlendMode(SDL_Renderer *r, SDL_BlendMode m) { r->mode = m; 
 
 static inline void fill32(Uint32 *d, Uint32 c, int n)
 { asm volatile("cld; rep stosl" : "+D"(d), "+c"(n) : "a"(c) : "memory", "cc"); }
-static inline void copy32(Uint32 *d, const Uint32 *s, int n)
-{ asm volatile("cld; rep movsl" : "+D"(d), "+S"(s), "+c"(n) : : "memory", "cc"); }
 
 /* Plain loops: DOSBox runs REPE CMPS/SCAS far slower than REP MOVS/STOS. */
 static int same32(const Uint32 *a, const Uint32 *b, int n)
@@ -493,6 +530,7 @@ void SDL_RenderPresent(SDL_Renderer *r)
 {
     (void)r;
     if (!vid.active) return;
+    if (!vid.shown) show_screen();
     n_drawn++;
     static Uint32 save[17 * 17], row32[1280];
     int cur = cursor_on && cursor && has_mouse, ox = 0, oy = 0;
@@ -645,7 +683,7 @@ static void pump(void)
 int SDL_PollEvent(SDL_Event *e)
 {
     static int pumped;                      /* once per drain, so it terminates */
-    if (qh == qt && !pumped && vid.active) { pump(); pumped = 1; }
+    if (qh == qt && !pumped && vid.shown) { pump(); pumped = 1; }
     if (qh == qt) { pumped = 0; return 0; }
     *e = q[qh]; qh = (qh + 1) % QN;
     return 1;
